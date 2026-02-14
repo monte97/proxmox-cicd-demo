@@ -1,0 +1,66 @@
+# =============================================================================
+# group_vars/all.yml - Variabili di default per il deploy
+# =============================================================================
+#
+# Queste variabili vengono usate dal playbook deploy.yml e dai template Jinja2.
+# I valori di default sono placeholder generici: sovrascriverli in Semaphore
+# (Environment o Extra Variables) per adattarli al proprio progetto.
+#
+# In Semaphore i valori arrivano come extra vars (-e) dal job Jenkins che
+# lancia il deploy. I secret (es. password DB) sono gestiti come credenziali
+# Semaphore, mai committati nel repository.
+# =============================================================================
+
+
+# =============================================================================
+# 1. DIRECTORY DI DEPLOY
+# =============================================================================
+# Percorso sulla VM di destinazione dove vengono copiati i file e lanciato
+# docker compose. Cambiare se si preferisce un path diverso (es. /srv/app).
+
+app_dir: /opt/app
+
+
+# =============================================================================
+# 2. IMMAGINI CONTAINER
+# =============================================================================
+# Sostituire con le immagini del proprio progetto.
+# In un setup reale queste vengono sovrascritte da Semaphore con il tag
+# della build appena completata (es. registry.example.com/myapp:build-42).
+
+app_image: "nginx:latest"          # Placeholder: sostituire con l'immagine applicativa
+db_image: "postgres:17"            # Database PostgreSQL
+gateway_image: "nginx:latest"      # Reverse proxy / API gateway
+
+
+# =============================================================================
+# 3. PORTE
+# =============================================================================
+# Porte interne dei container nella rete Docker.
+# La porta esposta all'esterno e' solo quella del gateway (80).
+
+app_port: 8080
+db_port: 5432
+gateway_port: 80
+
+
+# =============================================================================
+# 4. CONFIGURAZIONE DATABASE
+# =============================================================================
+# IMPORTANTE: non committare password reali. In produzione sovrascrivere
+# questo valore tramite Semaphore Credentials o Ansible Vault.
+
+postgres_user: "app"
+postgres_password: "CHANGE_ME_in_semaphore"
+postgres_db: "appdb"
+
+
+# =============================================================================
+# 5. HEALTH CHECK
+# =============================================================================
+# URL usato dal playbook per verificare che lo stack sia avviato correttamente.
+# Deve rispondere HTTP 200 quando l'applicazione e' pronta.
+
+health_check_url: "http://localhost:{{ gateway_port }}/"
+health_check_retries: 12
+health_check_delay: 5

@@ -1,0 +1,100 @@
+# =============================================================================
+# deploy.yml - Playbook Ansible per il deploy dello stack Docker Compose
+# =============================================================================
+#
+# Questo playbook viene lanciato da Semaphore, che riceve l'IP della VM
+# da Jenkins (output di OpenTofu). Il flusso completo e':
+#
+#   Jenkins -> OpenTofu (provisioning VM) -> Semaphore (trigger deploy)
+#       -> Ansible (questo playbook) -> Docker Compose sulla VM
+#
+# L'inventario (host target) viene passato da Semaphore. Le variabili
+# di default sono in group_vars/all.yml e possono essere sovrascritte
+# tramite le Extra Variables di Semaphore (-e).
+#
+# Requisiti sulla VM target:
+#   - Docker e Docker Compose plugin installati
+#   - Accesso SSH con chiave (configurato da cloud-init in OpenTofu)
+# =============================================================================
+
+---
+- name: Deploy applicazione con Docker Compose
+  hosts: all
+  become: true
+  gather_facts: false
+
+  tasks:
+
+    # -------------------------------------------------------------------------
+    # 1. Crea la directory di deploy sulla VM target
+    # -------------------------------------------------------------------------
+    # Tutte le risorse (docker-compose.yml, .env) vengono posizionate qui.
+    - name: Crea directory applicazione
+      ansible.builtin.file:
+        path: "{{ app_dir }}"
+        state: directory
+        mode: "0755"
+
+    # -------------------------------------------------------------------------
+    # 2. Genera docker-compose.yml dal template Jinja2
+    # -------------------------------------------------------------------------
+    # Il template in templates/docker-compose.yml.j2 viene risolto con le
+    # variabili di group_vars/all.yml (o sovrascritte da Semaphore).
+    - name: Genera docker-compose.yml dal template
+      ansible.builtin.template:
+        src: docker-compose.yml.j2
+        dest: "{{ app_dir }}/docker-compose.yml"
+        mode: "0644"
+
+    # -------------------------------------------------------------------------
+    # 3. Genera file .env per Docker Compose
+    # -------------------------------------------------------------------------
+    # File .env con le variabili d'ambiente. Docker Compose lo legge
+    # automaticamente. Permessi restrittivi perche' contiene la password DB.
+    - name: Genera file .env
+      ansible.builtin.copy:
+        dest: "{{ app_dir }}/.env"
+        mode: "0600"
+        content: |
+          # Generato da Ansible - non modificare manualmente
+          POSTGRES_USER={{ postgres_user }}
+          POSTGRES_PASSWORD={{ postgres_password }}
+          POSTGRES_DB={{ postgres_db }}
+
+    # -------------------------------------------------------------------------
+    # 4. Pull delle immagini Docker
+    # -------------------------------------------------------------------------
+    # Esegue il pull prima dell'up per avere un feedback chiaro in caso di
+    # errori di rete o immagini non trovate.
+    - name: Pull immagini Docker
+      ansible.builtin.command:
+        cmd: docker compose pull
+        chdir: "{{ app_dir }}"
+      changed_when: true
+
+    # -------------------------------------------------------------------------
+    # 5. Avvia lo stack con Docker Compose
+    # -------------------------------------------------------------------------
+    # --force-recreate assicura che i container vengano ricreati con la nuova
+    # configurazione anche se l'immagine non e' cambiata.
+    - name: Avvia stack Docker Compose
+      ansible.builtin.command:
+        cmd: docker compose up -d --force-recreate
+        chdir: "{{ app_dir }}"
+      changed_when: true
+
+    # -------------------------------------------------------------------------
+    # 6. Verifica che lo stack sia healthy
+    # -------------------------------------------------------------------------
+    # Attende che il gateway risponda con HTTP 200 sull'health check URL.
+    # Ritenta fino a health_check_retries volte con health_check_delay secondi
+    # di attesa tra un tentativo e l'altro.
+    - name: Attendi che lo stack sia healthy
+      ansible.builtin.uri:
+        url: "{{ health_check_url }}"
+        method: GET
+        status_code: 200
+      register: health_result
+      until: health_result.status == 200
+      retries: "{{ health_check_retries }}"
+      delay: "{{ health_check_delay }}"

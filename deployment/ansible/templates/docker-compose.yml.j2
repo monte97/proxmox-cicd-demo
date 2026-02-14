@@ -1,0 +1,90 @@
+# =============================================================================
+# docker-compose.yml - Generato da Ansible (template Jinja2)
+# =============================================================================
+#
+# Stack Docker Compose con 3 servizi:
+#   1. app     - Applicazione (placeholder nginx, sostituire con la propria)
+#   2. db      - PostgreSQL 17 con volume per persistenza dati
+#   3. gateway - Reverse proxy nginx, unico punto di ingresso (porta 80)
+#
+# Le variabili Jinja2 vengono risolte da Ansible al momento del deploy
+# usando i valori definiti in group_vars/all.yml o sovrascritti da Semaphore.
+#
+# Per adattare al proprio progetto:
+#   - Sostituire app_image con l'immagine della propria applicazione
+#   - Aggiungere eventuali variabili d'ambiente necessarie al servizio app
+#   - Modificare la configurazione nginx del gateway se necessario
+# =============================================================================
+
+services:
+
+  # ---------------------------------------------------------------------------
+  # Applicazione
+  # ---------------------------------------------------------------------------
+  # Placeholder: in un progetto reale questa sarebbe l'immagine della propria
+  # applicazione (es. backend API, webapp, ecc.).
+  app:
+    image: {{ app_image }}
+    restart: unless-stopped
+    environment:
+      # Connessione al database - adattare le variabili al proprio framework
+      DATABASE_HOST: db
+      DATABASE_PORT: "{{ db_port }}"
+      DATABASE_USER: "{{ postgres_user }}"
+      DATABASE_PASSWORD: "{{ postgres_password }}"
+      DATABASE_NAME: "{{ postgres_db }}"
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - app-network
+
+  # ---------------------------------------------------------------------------
+  # Database PostgreSQL
+  # ---------------------------------------------------------------------------
+  # Volume persistente per i dati. Il healthcheck verifica che Postgres
+  # sia pronto ad accettare connessioni prima di avviare l'app.
+  db:
+    image: {{ db_image }}
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: "{{ postgres_user }}"
+      POSTGRES_PASSWORD: "{{ postgres_password }}"
+      POSTGRES_DB: "{{ postgres_db }}"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U {{ postgres_user }} -d {{ postgres_db }}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - app-network
+
+  # ---------------------------------------------------------------------------
+  # Gateway / Reverse Proxy
+  # ---------------------------------------------------------------------------
+  # Nginx come reverse proxy. Espone la porta 80 verso l'esterno e
+  # inoltra il traffico al servizio app sulla rete interna Docker.
+  # In un setup reale: montare una configurazione nginx personalizzata
+  # con un volume o un template aggiuntivo.
+  gateway:
+    image: {{ gateway_image }}
+    restart: unless-stopped
+    ports:
+      - "{{ gateway_port }}:80"
+    depends_on:
+      - app
+    networks:
+      - app-network
+
+# =============================================================================
+# Rete e volumi
+# =============================================================================
+
+networks:
+  app-network:
+    driver: bridge
+
+volumes:
+  db-data:
